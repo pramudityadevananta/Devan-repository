@@ -40,10 +40,10 @@ data_saham$Tanggal <- as.Date(as.character(data_saham$Tanggal), format = "%d/%m/
 data_saham <- data_saham %>% arrange(Tanggal)
 
 harga <- data_saham$Terakhir
-class(data_saham$Tanggal)        # harus "Date"
-sum(is.na(data_saham$Tanggal))   # harus 0
-head(harga)                      # harus 1575 1580 1585 1565 1555 1510
-harga <- data_saham$Terakhir                     # TAMBAHAN: ambil dari data yang sudah urut
+class(data_saham$Tanggal)        
+sum(is.na(data_saham$Tanggal))   
+head(harga)                      
+harga <- data_saham$Terakhir                    
 head(harga)
 ```
 ```{r}
@@ -275,7 +275,6 @@ par(mfrow = c(1, 1))
 adalah data yang **sudah stasioner**, yaitu selisih akar harga $\Delta\sqrt{P_t}$.
 Model mean-nya ARMA(1,1) tanpa konstanta, sama dengan ARIMA(1,1,1) pada akar harga.
 
-**Jangan** memasukkan `train_ts`, karena isinya harga (tidak stasioner).
 
 ```{r}
 x_train <- diff(sq)                               # delta akar harga (latih)
@@ -326,8 +325,6 @@ fit_final@fit$robust.matcoef
 
 ## Cek manual rekursi ragam dan log-likelihood
 
-Untuk memahami cara kerja MLE, versi distribusi normal dihitung ulang secara manual:
-$\ln L = -\frac{1}{2}\sum_{t=1}^{T}\left[\ln 2\pi + \ln\sigma_t^2 + \frac{a_t^2}{\sigma_t^2}\right]$
 
 ```{r}
 spec_n <- ugarchspec(mean.model = mm,
@@ -349,9 +346,6 @@ c(manual = LL_manual, rugarch = likelihood(fit_n))
 ```
 
 ## Diagnostik residual terstandar
-
-$z_t = a_t / \hat\sigma_t$ harus white noise dan tidak lagi memiliki efek ARCH.
-
 ```{r}
 z <- as.numeric(residuals(fit_final, standardize = TRUE))
 Box.test(z,   lag = 10, type = "Ljung-Box", fitdf = 2)   # H0: z_t white noise
@@ -361,11 +355,6 @@ jarque.bera.test(z)                                      # H0: z_t normal
 ```
 
 ## Volatilitas pada data uji dan ramalan 10 hari
-
-Parameter dari data latih dikunci, lalu dijalankan pada seluruh data. Volatilitas
-skala akar diubah ke persen dengan $\sigma_{\%} \approx 200\,\sigma_t / \sqrt{P_{t-1}}$,
-karena $P = Y^2 \Rightarrow dP/P = 2\,dY/Y$.
-
 ```{r}
 cf2      <- coef(fit_final)
 spec_fix <- spec_final
