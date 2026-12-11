@@ -1,0 +1,404 @@
+---
+title: "KP"
+author: "Pramuditya Rizky Devananta"
+date: "2026-12-01"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r}
+library(readr)
+library(readxl)
+library(dplyr)
+library(rugarch)
+library(forecast)
+library(lubridate)
+library(xts)
+library(urca)
+library(tseries)
+library(ggplot2)
+library(fUnitRoots)
+library(lmtest)
+library(rio)
+library(car)
+library(timeSeries)
+library(tidyverse)
+library(fpp3)
+library(patchwork)
+library(reshape)
+library(gridExtra)
+library(Hmisc)
+data <- read_csv("Data Historis BBTN.csv", locale = locale(decimal_mark = ",", grouping_mark = "."))
+head(data)
+harga <- data$Terakhir
+tanggal <- data$Tanggal
+```
+```{r}
+data_saham <- data.frame(Tanggal = data$Tanggal, Terakhir = data$Terakhir)
+data_saham$Tanggal <- as.Date(as.character(data_saham$Tanggal), format = "%d/%m/%Y")
+data_saham <- data_saham %>% arrange(Tanggal)
+
+harga <- data_saham$Terakhir
+class(data_saham$Tanggal)        # harus "Date"
+sum(is.na(data_saham$Tanggal))   # harus 0
+head(harga)                      # harus 1575 1580 1585 1565 1555 1510
+harga <- data_saham$Terakhir                     # TAMBAHAN: ambil dari data yang sudah urut
+head(harga)
+```
+```{r}
+data_ts <- ts(harga, frequency = 1)
+```
+
+```{r}
+n <- length(harga)
+split_point<-floor(.8*n)
+train_ts <- data_ts[1:split_point]
+test_ts <- data_ts[(split_point + 1):n]
+split_point
+head(data_ts)
+n
+```
+```{r}
+par(mfrow=c(1,2))
+acf(train_ts)
+pacf(train_ts)
+```
+
+```{r}
+sq <- sqrt(train_ts)
+library(forecast)
+bc<-BoxCox.lambda(train_ts);bc #lambda = 0.347 sehingga kita memilih untuk 
+plot(sq, type ="l")
+```
+## menggunakan Log 
+```{r}
+ln <- log(train_ts)
+```
+## uji ADF san KPSS
+```{r}
+library(urca)
+kpss<- ur.kpss(ln, type = "mu")
+summary(kpss)
+```
+## menggunakan sqrt
+```{r}
+sq <- sqrt(train_ts)
+```
+## uji KPSS 
+```{r}
+library(urca)
+kpss<- ur.kpss(sq, type = "mu")
+summary(kpss) ## H0 data stasioner -> tolak H0
+```
+
+```{r}
+kpss<- ur.kpss(diff(sq), type = "mu")
+summary(kpss)
+```
+## Uji ADF 
+```{r}
+adf.test(diff(sq))
+```
+```{r}
+ur.df(sq)
+```
+```{r}
+model1<-auto.arima(diff(sq))
+summary(model1)
+```
+```{r}
+model<-arima(sq, order = c(1,1,1))
+summary(model)
+coeftest(model)
+```
+## check residual
+```{r}
+checkresiduals(model)
+```
+## uji normalitas 
+```{r}
+### H0 : residual berdistribusi normal
+resi = model$residuals
+shapiro.test(resi)
+```
+## uji Kolmogorov Smirnov
+```{r}
+### H0: residual berdistribusi normal
+resi <- model$residuals
+ks.test(resi, "pnorm", mean(resi),sd(resi))
+```
+## Plot residual
+```{r}
+res <- resi
+par(mfrow=c(2,2))
+plot(res, main="Residuals")
+acf(res, main="ACF Residuals")
+hist(res, breaks=20, main="Histogram Residuals", xlab="Residual")
+qqnorm(res); qqline(res)
+par(mfrow=c(1,1))
+```
+```{r}m
+ggtsdisplay(resi)
+```
+
+```{r}
+fits <- fitted(model)^2
+fits
+plot(train_ts, type = "l", col = "blue", lwd = 2,
+     main = "Perbandingan Data Training dan Fitted",
+     ylab = "Nilai", xlab = "Waktu")
+lines(fits, col = "red", lwd = 2)
+legend("topleft", legend = c("Data Training", "Fitted"),
+       col = c("blue", "red"), lwd = 2)
+```
+```{r}
+foreARIMA <- predict(model, length(test_ts))$pred
+forecast  <- foreARIMA^2
+plot(as.ts(c(train_ts, forecast)), ylab = "Harga Saham")
+abline(v = length(train_ts), col = "blue")
+```
+```{r}
+fc <- forecast(model, length(test_ts))
+plot(fc)
+```
+```{r}
+# Ramalan multi-langkah
+forecast <- predict(model, length(test_ts))$pred^2
+mape_multi <- mean(abs((test_ts - forecast) / test_ts)) * 100; mape_multi   # 5,27
+
+# Ramalan satu langkah (parameter tetap, data lengkap)
+satu <- fitted(arima(sqrt(data_ts), order = c(1, 1, 1),
+                     fixed = coef(model), transform.pars = FALSE))^2
+harga_satu <- satu[(split_point + 1):n]
+mape_satu <- mean(abs((test_ts - harga_satu) / test_ts)) * 100; mape_satu   # 1,91
+```
+## Uji ljung Box residual 
+### H0 = tidak ada autokorelasi, residual white noise
+```{r}
+Box.test(res, type ="Ljung-Box", lag =10)
+```
+# ngecek GARCH 
+```{r}
+resi_1 <- Lag(resi, -1)
+resi_2 <- Lag(resi, -2)
+g_model <- lm(resi^2~resi_1^2)
+summary(g_model)
+```
+
+## return
+```{r}
+data_tsa <- c()
+for (i in 1:(length(harga) - 1)) {               # sampai n-1 supaya tidak ada NA di akhir
+  data_tsa[i] <- log(harga[i + 1] / harga[i])
+}
+head(data_tsa)
+```
+
+```{r}
+data_tsrt = ts(data_tsa, frequency = 12)
+data_nsrt <-na.omit(data_tsrt)
+summary(data_nsrt)
+plot(data_nsrt, type="l")
+```
+```{r}
+q <- length(data_nsrt)
+split_point<-floor(.8*q)
+train_tsrt <- data_tsrt[1:split_point]
+test_tsrt <- data_tsrt[(split_point + 1):q]
+split_point
+length(train_tsrt)
+q
+min(train_tsrt)
+```
+## cek stasioneritas 
+### berdasarkan Varians
+```{r}
+rt <- BoxCox.lambda(train_tsrt);rt
+```
+### stasioneritas berdasarkan mean 
+```{r}
+kpss<- ur.kpss(train_tsrt, type = "mu")
+summary(kpss)
+```
+```{r}
+adf.test(train_tsrt)
+```
+## menentukan model
+```{r}
+model4<-auto.arima(train_tsrt)
+model4
+```
+
+```{r}
+library(lmtest)
+model5 <-arima(train_tsrt, c(1,0,1))
+model5
+coeftest(model5)
+```
+```{r}
+fcreturn<-forecast(model5, length(test_tsrt))
+plot(fcreturn)
+```
+# arch
+
+```{r}
+z_1 <- resi
+arch_lm <- function(e, q) {
+  e2  <- (e - mean(e))^2                 # kuadrat residual
+  X   <- embed(e2, q + 1)                # kolom 1 = e_t^2, kolom 2..q+1 = e_{t-1}^2 ... e_{t-q}^2
+  reg <- lm(X[, 1] ~ X[, -1])            # regresi bantu
+  LM  <- nrow(X) * summary(reg)$r.squared
+  pv  <- pchisq(LM, df = q, lower.tail = FALSE)
+  data.frame(Lag = q, LM = round(LM, 4), p_value = signif(pv, 4),
+             Keputusan = ifelse(pv < 0.05, "Tolak H0: ada efek ARCH", "Gagal tolak H0"))
+}
+rbind(arch_lm(z_1, 1), arch_lm(z_1, 5), arch_lm(z_1, 10))
+```
+
+# GARCH
+
+## Plot residual dan kuadrat residual
+
+```{r}
+par(mfrow = c(2, 2))
+plot(resi,   type = "l", main = "Residual (a_t)"); abline(h = 0, col = "red")
+plot(resi^2, type = "l", main = "Kuadrat Residual (a_t^2)")
+acf(resi,   lag.max = 20, main = "ACF a_t")
+acf(resi^2, lag.max = 20, main = "ACF a_t^2")
+par(mfrow = c(1, 1))
+```
+
+## Data untuk model ragam
+
+`rugarch` tidak bisa melakukan differencing sendiri (tidak ada d), jadi yang dimasukkan
+adalah data yang **sudah stasioner**, yaitu selisih akar harga $\Delta\sqrt{P_t}$.
+Model mean-nya ARMA(1,1) tanpa konstanta, sama dengan ARIMA(1,1,1) pada akar harga.
+
+**Jangan** memasukkan `train_ts`, karena isinya harga (tidak stasioner).
+
+```{r}
+x_train <- diff(sq)                               # delta akar harga (latih)
+x_all   <- diff(sqrt(as.numeric(data_ts)))        # delta akar harga (seluruh data)
+n_test  <- length(test_ts)
+mm      <- list(armaOrder = c(1, 1), include.mean = FALSE)
+```
+
+## Estimasi dan pemilihan model
+
+ARCH(q): $\sigma_t^2 = \omega + \sum_{i=1}^{q} \alpha_i a_{t-i}^2$
+
+GARCH(1,1): $\sigma_t^2 = \omega + \alpha_1 a_{t-1}^2 + \beta_1 \sigma_{t-1}^2$
+
+Catatan: di `rugarch`, `garchOrder = c(orde alpha, orde beta)`.
+
+```{r, warning=FALSE}
+kandidat <- list("ARCH(1)" = c(1, 0), "ARCH(2)" = c(2, 0), "GARCH(1,1)" = c(1, 1))
+tabel <- data.frame()
+for (nm in names(kandidat)) {
+  for (dst in c("norm", "std")) {
+    sp <- ugarchspec(mean.model     = mm,
+                     variance.model = list(model = "sGARCH", garchOrder = kandidat[[nm]]),
+                     distribution.model = dst)
+    f  <- ugarchfit(sp, data = x_train, solver = "hybrid")
+    mc <- f@fit$robust.matcoef
+    tabel <- rbind(tabel, data.frame(
+      Model = nm, Distribusi = dst,
+      Konvergen = convergence(f) == 0,
+      LogLik = round(likelihood(f), 2),
+      AIC = round(infocriteria(f)[1], 4),
+      BIC = round(infocriteria(f)[2], 4),
+      Alpha_Beta_Signifikan = all(mc[grep("^(alpha|beta)", rownames(mc)), 4] < 0.05)))
+  }
+}
+tabel[order(tabel$AIC), ]
+```
+
+## Model final GARCH(1,1) Student-t
+
+```{r}
+spec_final <- ugarchspec(mean.model     = mm,
+                         variance.model = list(model = "sGARCH", garchOrder = c(1, 1)),
+                         distribution.model = "std")
+fit_final <- ugarchfit(spec_final, data = x_train, solver = "hybrid")
+fit_final@fit$robust.matcoef
+```
+
+## Cek manual rekursi ragam dan log-likelihood
+
+Untuk memahami cara kerja MLE, versi distribusi normal dihitung ulang secara manual:
+$\ln L = -\frac{1}{2}\sum_{t=1}^{T}\left[\ln 2\pi + \ln\sigma_t^2 + \frac{a_t^2}{\sigma_t^2}\right]$
+
+```{r}
+spec_n <- ugarchspec(mean.model = mm,
+                     variance.model = list(model = "sGARCH", garchOrder = c(1, 1)),
+                     distribution.model = "norm")
+fit_n <- ugarchfit(spec_n, data = x_train, solver = "hybrid")
+
+cf    <- coef(fit_n)
+omega <- cf["omega"]; alpha <- cf["alpha1"]; beta <- cf["beta1"]
+e     <- as.numeric(residuals(fit_n))
+Tn    <- length(e)
+sigma2    <- numeric(Tn)
+sigma2[1] <- mean(e^2)
+for (t in 2:Tn) sigma2[t] <- omega + alpha * e[t - 1]^2 + beta * sigma2[t - 1]
+head(data.frame(manual = sqrt(sigma2), rugarch = as.numeric(sigma(fit_n))))
+
+LL_manual <- -0.5 * sum(log(2 * pi) + log(sigma2) + e^2 / sigma2)
+c(manual = LL_manual, rugarch = likelihood(fit_n))
+```
+
+## Diagnostik residual terstandar
+
+$z_t = a_t / \hat\sigma_t$ harus white noise dan tidak lagi memiliki efek ARCH.
+
+```{r}
+z <- as.numeric(residuals(fit_final, standardize = TRUE))
+Box.test(z,   lag = 10, type = "Ljung-Box", fitdf = 2)   # H0: z_t white noise
+Box.test(z^2, lag = 10, type = "Ljung-Box")              # H0: tidak ada efek ARCH tersisa
+rbind(arch_lm(z, 1), arch_lm(z, 5), arch_lm(z, 10))
+jarque.bera.test(z)                                      # H0: z_t normal
+```
+
+## Volatilitas pada data uji dan ramalan 10 hari
+
+Parameter dari data latih dikunci, lalu dijalankan pada seluruh data. Volatilitas
+skala akar diubah ke persen dengan $\sigma_{\%} \approx 200\,\sigma_t / \sqrt{P_{t-1}}$,
+karena $P = Y^2 \Rightarrow dP/P = 2\,dY/Y$.
+
+```{r}
+cf2      <- coef(fit_final)
+spec_fix <- spec_final
+setfixed(spec_fix) <- as.list(cf2)
+filt      <- ugarchfilter(spec_fix, data = x_all)
+sigma_all <- as.numeric(sigma(filt))
+e_all     <- as.numeric(residuals(filt))
+
+# berapa residual data uji yang keluar dari selang 95%
+q975 <- qdist("std", p = 0.975, mu = 0, sigma = 1, shape = cf2["shape"])
+luar <- abs(tail(e_all, n_test)) > q975 * tail(sigma_all, n_test)
+c(jumlah_di_luar = sum(luar), proporsi_di_dalam = mean(!luar))
+
+# plot volatilitas harian dalam persen
+vol_persen <- 200 * sigma_all / sqrt(harga[-n])
+plot(data_saham$Tanggal[-1], vol_persen, type = "l", col = "darkred",
+     main = "Volatilitas Kondisional GARCH(1,1)", xlab = "Tanggal", ylab = "Volatilitas harian (%)")
+abline(v = data_saham$Tanggal[split_point], lty = 2)
+```
+
+```{r}
+fc_vol <- ugarchforecast(spec_fix, data = x_all, n.ahead = 10)
+
+# cek manual: sigma^2_{T+h} = s2_bar + (alpha + beta)^(h-1) * (sigma^2_{T+1} - s2_bar)
+p2     <- cf2["alpha1"] + cf2["beta1"]
+s2_bar <- cf2["omega"] / (1 - p2)
+TT     <- length(e_all)
+s2_T1  <- cf2["omega"] + cf2["alpha1"] * e_all[TT]^2 + cf2["beta1"] * sigma_all[TT]^2
+hh     <- 1:10
+data.frame(h       = hh,
+           manual  = sqrt(s2_bar + p2^(hh - 1) * (s2_T1 - s2_bar)),
+           rugarch = as.numeric(sigma(fc_vol)),
+           persen  = 200 * as.numeric(sigma(fc_vol)) / sqrt(harga[n]))
+
+c(persistensi = unname(p2), half_life_hari = unname(log(0.5) / log(p2)))
+```
